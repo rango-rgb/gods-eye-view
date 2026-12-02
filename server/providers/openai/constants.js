@@ -8,9 +8,13 @@ const OPENAI_REALTIME_MODEL_MINI_DEFAULT = VOICE_MODELS.mini.id;
 
 const OPENAI_REALTIME_VOICE_DEFAULT = 'marin';
 
-const OPENAI_REALTIME_REASONING_DEFAULT = 'low';
+// Medium thinks a little more before answering, so voice can connect what is
+// on the map and discuss it; low is faster and cheaper.
+const OPENAI_REALTIME_REASONING_DEFAULT = 'medium';
 
-const OPENAI_REALTIME_CONTEXT_TOKENS_DEFAULT = 3000;
+// The conversation voice remembers, in tokens (the most realtime.js allows):
+// enough for a longer back-and-forth. 3000 keeps only the last few turns.
+const OPENAI_REALTIME_CONTEXT_TOKENS_DEFAULT = 12000;
 
 const OPENAI_REALTIME_CONTEXT_RETENTION_DEFAULT = 0.5;
 
