@@ -14,6 +14,7 @@ import {
   interruptCameraMotion,
   interruptGlobeRotation,
   manualCameraInputCount,
+  noteManualCameraInput,
 } from '../cameraVerbs.js';
 import { IntelHUD } from '../hud.js';
 import { ShareLinkManager } from '../sharelink.js';
@@ -92,6 +93,7 @@ export class StyleManager extends ApplicationShell {
         searchAndFlyTo,
         interruptCameraMotion,
         manualCameraInputCount,
+        noteManualCameraInput,
         interruptGlobeRotation,
         IntelHUD,
         ShareLinkManager,

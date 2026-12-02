@@ -952,6 +952,18 @@ export function manualCameraInputCount() {
 }
 
 /**
+ * Input that does not arrive on the canvas (a game controller) reclaims the
+ * camera the way a grab, touch or wheel turn does: it counts as manual input
+ * and stops the motion under way.
+ * @param {string} [reason] Diagnostic label.
+ * @returns {{wasActive: boolean, reason: string, leveled: boolean}}
+ */
+export function noteManualCameraInput(reason = 'manual-input') {
+  _manualInputCount += 1;
+  return interruptCameraMotion(reason);
+}
+
+/**
  * Install a motion and stamp it with a fresh id. The id is what lets a caller
  * that started a flight stop THAT flight later without stopping whatever has
  * replaced it in the meantime.

@@ -685,6 +685,7 @@ export class StyleManager extends ShellFacade {
       services: {
         cycleDetectionMode: services.cycleDetectionMode,
         isScopeMaskEnabled: services.isScopeMaskEnabled,
+        noteManualCameraInput: services.noteManualCameraInput,
       },
       operations: {
         setStyle: (...args) => this.setStyle(...args),
@@ -716,6 +717,9 @@ export class StyleManager extends ShellFacade {
         _setModels3dEnabled: (...args) => this._setModels3dEnabled(...args),
         _syncModels3dModeRow: (...args) => this._syncModels3dModeRow(...args),
         _setModels3dMode: (...args) => this._setModels3dMode(...args),
+        resetToGlobeView: () => this.resetToGlobeView(),
+        readCockpit: () => this.cockpitView,
+        readActiveStyle: () => this.activeStyle,
       },
       readState: () => ({
         shareLinkManager: this.shareLinkManager,

@@ -1,5 +1,6 @@
 import { createFrameRateMonitor } from './frameRateMonitor.js';
 import { bindApplicationShortcuts } from './visualInput.js';
+import { createGamepadControls } from './gamepad/gamepadControls.js';
 import { useDisplayStore } from './stores/display.js';
 import { applicationPinia } from './vueRuntime.js';
 
@@ -60,6 +61,7 @@ export class DisplayBindings {
       this._syncShareState();
     });
     this._applicationShortcuts?.destroy();
+    this._gamepadControls?.destroy();
     this._frameRateMonitor?.destroy();
     this._frameRateMonitor = createFrameRateMonitor({
       viewer: this.viewer,
@@ -76,6 +78,23 @@ export class DisplayBindings {
         toggleLayers: () => this._togglePanel('data-panel'),
         cycleDetection,
         toggleCctv: () => this._toggleCctvEnabled(),
+      },
+    });
+    // A game controller reaches the same actions, plus selection, globe
+    // reset, Cockpit look-around and hold-to-talk voice.
+    this._gamepadControls = createGamepadControls({
+      viewer: this.viewer,
+      actions: {
+        setStyle: (style) => this.setStyle(style),
+        readStyle: () => this.readActiveStyle?.(),
+        toggleHud,
+        cycleDetection,
+        toggleCctv: () => this._toggleCctvEnabled(),
+        toggleLayers: () => this._togglePanel('data-panel'),
+        resetGlobe: () => this.resetToGlobeView?.(),
+        readCockpit: () => this.readCockpit?.(),
+        noteManualInput: (reason) =>
+          this.services.noteManualCameraInput?.(reason),
       },
     });
 
@@ -173,6 +192,8 @@ export class DisplayBindings {
   destroy() {
     this._applicationShortcuts?.destroy();
     this._applicationShortcuts = null;
+    this._gamepadControls?.destroy();
+    this._gamepadControls = null;
     this._frameRateMonitor?.destroy();
     this._frameRateMonitor = null;
     this._detachDisplayControls?.();
