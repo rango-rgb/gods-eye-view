@@ -490,7 +490,7 @@ export function createGamepadControls({
     // What the controller is sending: also what to read out when asking for help.
     const live = documentRef.createElement('p');
     live.className = 'gamepad-setup__live';
-    live.textContent = describeRaw(raw);
+    live.textContent = `${raw?.id ?? ''} — ${describeRaw(raw)}`;
     setupPanel.append(header, prompt, hint, live);
   }
 
