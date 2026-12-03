@@ -43,6 +43,14 @@ import {
   readIntent,
   smoothToward,
 } from './gamepadMath.js';
+import {
+  PROFILE_VERSION,
+  applyProfile,
+  createSetupSession,
+  describeRaw,
+  guessProfile,
+  validProfile,
+} from './gamepadProfile.js';
 
 const STYLE_ORDER = Object.freeze([
   'normal',
@@ -94,6 +102,40 @@ function saveSettings(settings) {
   }
 }
 
+const PROFILES_KEY = 'gev.gamepad.profiles';
+
+/** Learned layouts, per `Gamepad.id`. */
+function loadProfiles() {
+  try {
+    const raw = browserStorage()?.getItem(PROFILES_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProfile(id, profile) {
+  try {
+    const all = loadProfiles();
+    all[id] = profile;
+    browserStorage()?.setItem(PROFILES_KEY, JSON.stringify(all));
+  } catch {
+    /* kept for this page only */
+  }
+}
+
+/** `?gamepad-setup` in the address asks for setup on the next controller. */
+function setupRequestedByUrl(windowRef) {
+  try {
+    return new URLSearchParams(windowRef.location?.search ?? '').has(
+      'gamepad-setup',
+    );
+  } catch {
+    return false;
+  }
+}
+
 const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const len = (v) => Math.hypot(v.x, v.y, v.z);
 
@@ -136,6 +178,13 @@ export function createGamepadControls({
   let cockpitLook = { yaw: 0, pitch: 0 };
   /** Orbit state carried across frames of one gesture. */
   let orbit = null;
+  /** Raw-to-standard translation for a controller the browser does not map. */
+  let profile = null;
+  /** The setup session under way, if any. */
+  let setup = null;
+  /** Controllers whose automatic setup was cancelled on this page. */
+  const setupDeclined = new Set();
+  let setupRequested = setupRequestedByUrl(windowRef);
 
   // ── On-screen surfaces ─────────────────────────────────────────────
   const root = documentRef.createElement('div');
@@ -155,10 +204,24 @@ export function createGamepadControls({
   guide.title = t('Click to close');
   guide.setAttribute('aria-label', t('Controller guide'));
   guide.setAttribute('data-owns-escape', '');
-  root.append(reticle, toast, guide);
+  const setupPanel = documentRef.createElement('section');
+  setupPanel.className = 'gamepad-guide gamepad-setup';
+  setupPanel.hidden = true;
+  setupPanel.setAttribute('role', 'dialog');
+  setupPanel.setAttribute('aria-live', 'polite');
+  setupPanel.setAttribute('aria-label', t('Controller setup'));
+  setupPanel.setAttribute('data-owns-escape', '');
+  root.append(reticle, toast, guide, setupPanel);
   guide.addEventListener('click', () => setGuideOpen(false));
   const onGuideKey = (event) => {
-    if (event.key !== 'Escape' || guide.hidden) return;
+    if (event.key !== 'Escape') return;
+    if (setup) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelSetup();
+      return;
+    }
+    if (guide.hidden) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     setGuideOpen(false);
@@ -199,6 +262,10 @@ export function createGamepadControls({
       [L.select, t('Data Layers panel')],
       [L.start, t('This guide')],
       [L.home, t('Fly home to the globe')],
+      [
+        t('{button} in this guide', { button: L.select }),
+        t('Set up the buttons again (if they seem mixed up)'),
+      ],
     ];
     guide.replaceChildren();
     const header = documentRef.createElement('header');
@@ -259,6 +326,23 @@ export function createGamepadControls({
     padIndex = pad.index;
     controller = identifyController(pad.id, pad.mapping);
     tracker.reset();
+    cancelSetup({ quiet: true, declined: false });
+    // A layout learned for this controller wins; a controller the browser
+    // does not map gets a best guess until it is set up.
+    const learned = validProfile(loadProfiles()[pad.id]);
+    profile =
+      learned ?? (pad.mapping === 'standard' ? null : guessProfile(pad));
+    if (
+      setupRequested ||
+      (!learned &&
+        pad.mapping !== 'standard' &&
+        !controller.singleJoyCon &&
+        !setupDeclined.has(pad.id))
+    ) {
+      setupRequested = false;
+      startSetup(pad);
+      return;
+    }
     if (!announce) return;
     if (controller.singleJoyCon) {
       showToast(
@@ -267,15 +351,16 @@ export function createGamepadControls({
         ),
         5200,
       );
-    } else if (!controller.standard) {
+    } else if (learned) {
       showToast(
         t(
-          '{name} connected, with a layout the browser does not recognise. Buttons may be mixed up.',
+          '{name} connected, with the buttons you set up. Press {start} for the controls.',
           {
             name: controller.name,
+            start: controller.labels.start,
           },
         ),
-        5200,
+        4200,
       );
     } else {
       const L = controller.labels;
@@ -299,6 +384,139 @@ export function createGamepadControls({
     // A new controller, or the one we had went away: take the first one.
     adopt(list[0], { announce: padIndex === null });
     return list[0];
+  }
+
+  // ── Setup for controllers the browser does not map ────────────────
+  const STEP_TEXT = {
+    'left-up': () => t('Push the LEFT stick UP'),
+    'left-right': () => t('Push the LEFT stick RIGHT'),
+    'right-up': () => t('Push the RIGHT stick UP'),
+    'right-right': () => t('Push the RIGHT stick RIGHT'),
+    select: () => t('Press A (○ on PlayStation): select'),
+    back: () => t('Press B (✕ on PlayStation): back'),
+    'zoom-in': () => t('Press ZR (R2): zoom in'),
+    'zoom-out': () => t('Press ZL (L2): zoom out'),
+    'style-next': () => t('Press R (R1): next style'),
+    'style-prev': () => t('Press L (L1): previous style'),
+    guide: () => t('Press + (Options): controls guide'),
+    hud: () => t('Press Y (□): HUD on or off'),
+    detection: () => t('Press X (△): detection boxes'),
+    'dpad-up': () => t('Press D-pad UP: hold to talk'),
+    'dpad-down': () => t('Press D-pad DOWN: CCTV'),
+    'dpad-left': () => t('Press D-pad LEFT: slower'),
+    'dpad-right': () => t('Press D-pad RIGHT: faster'),
+    layers: () => t('Press − (Share): Data Layers'),
+    'stick-left-press': () => t('Press the LEFT stick in: boost'),
+    'stick-right-press': () => t('Press the RIGHT stick in: north up'),
+    home: () => t('Press HOME (PS): fly home'),
+  };
+
+  function startSetup(pad) {
+    setGuideOpen(false);
+    setTalk(false);
+    endGesture();
+    for (const k of Object.keys(motion)) motion[k] = 0;
+    const base =
+      profile ??
+      (pad.mapping === 'standard' ? identityProfile(pad) : guessProfile(pad));
+    setup = {
+      id: pad.id,
+      session: createSetupSession(base, performance.now()),
+    };
+    setupPanel.hidden = false;
+    renderSetup({ phase: 'settle', index: 0, total: 0, skipInMs: 0 }, pad);
+  }
+
+  /** The standard layout as a profile, for setting up a mapped controller. */
+  function identityProfile(pad) {
+    const axes = [0, 1, 2, 3].map((i) => ({ i, sign: 1 }));
+    const buttons = Array.from({ length: 18 }, (_, i) =>
+      i < (pad.buttons?.length ?? 0) ? [{ kind: 'button', i }] : null,
+    );
+    return { version: PROFILE_VERSION, learned: false, axes, buttons };
+  }
+
+  function cancelSetup({ quiet = false, declined = true } = {}) {
+    if (!setup) return;
+    if (declined) setupDeclined.add(setup.id);
+    setup = null;
+    setupPanel.hidden = true;
+    tracker.reset();
+    if (!quiet)
+      showToast(
+        t(
+          'Setup cancelled. Open the guide ({start}) and press {select} to try again.',
+          {
+            start: controller?.labels.start ?? '+',
+            select: controller?.labels.select ?? '−',
+          },
+        ),
+        5200,
+      );
+  }
+
+  function renderSetup(state, raw) {
+    setupPanel.replaceChildren();
+    const header = documentRef.createElement('header');
+    const title = documentRef.createElement('h2');
+    title.textContent = t('Set up {name}', {
+      name: controller?.name ?? t('Controller'),
+    });
+    const progress = documentRef.createElement('span');
+    progress.className = 'gamepad-guide__hint';
+    progress.textContent =
+      state.phase === 'settle'
+        ? ''
+        : t('Step {n} of {total}', {
+            n: Math.min(state.index + 1, state.total),
+            total: state.total,
+          });
+    header.append(title, progress);
+    const prompt = documentRef.createElement('p');
+    prompt.className = 'gamepad-setup__prompt';
+    if (state.phase === 'settle')
+      prompt.textContent = t('Let go of every button and stick…');
+    else if (state.phase === 'release')
+      prompt.textContent = t('Got it. Let go…');
+    else prompt.textContent = STEP_TEXT[state.step?.id]?.() ?? '';
+    const hint = documentRef.createElement('p');
+    hint.className = 'gamepad-setup__hint';
+    hint.textContent =
+      state.phase === 'ask' && state.skipInMs > 0
+        ? t('No such button? Wait {s} s to skip it. Esc cancels setup.', {
+            s: Math.ceil(state.skipInMs / 1000),
+          })
+        : t('Esc cancels setup.');
+    // What the controller is sending: also what to read out when asking for help.
+    const live = documentRef.createElement('p');
+    live.className = 'gamepad-setup__live';
+    live.textContent = describeRaw(raw);
+    setupPanel.append(header, prompt, hint, live);
+  }
+
+  let lastSetupRender = '';
+  function runSetup(raw, now) {
+    const state = setup.session.update(raw, now);
+    if (state.phase === 'done') {
+      profile = setup.session.profile();
+      saveProfile(setup.id, profile);
+      setup = null;
+      setupPanel.hidden = true;
+      tracker.reset();
+      showToast(
+        t('All set. Press {start} for the controls.', {
+          start: controller?.labels.start ?? '+',
+        }),
+        4200,
+      );
+      return;
+    }
+    // Redraw only when something shown changed.
+    const key = `${state.phase}|${state.index}|${Math.ceil(state.skipInMs / 1000)}|${describeRaw(raw)}`;
+    if (key !== lastSetupRender) {
+      lastSetupRender = key;
+      renderSetup(state, raw);
+    }
   }
 
   // ── Actions ────────────────────────────────────────────────────────
@@ -474,6 +692,7 @@ export function createGamepadControls({
           renderGuide();
         } else if (index === BUTTON.dpadLeft) stepSpeed(-1);
         else if (index === BUTTON.dpadRight) stepSpeed(1);
+        else if (index === BUTTON.select) startSetup(pad);
         continue;
       }
       switch (index) {
@@ -550,7 +769,6 @@ export function createGamepadControls({
     }
   }
 
-  /** The ground under the centre of the view, terrain first, else the ellipsoid. */
   /**
    * The ground the camera looks at: where its line of sight meets the
    * ellipsoid, refined against terrain and 3D tiles close in. The line of
@@ -783,8 +1001,16 @@ export function createGamepadControls({
       setTalk(false);
       return; // gamepadconnected restarts the loop
     }
+    if (setup) {
+      if (documentRef.visibilityState !== 'hidden') runSetup(pad, now);
+      frame = windowRef.requestAnimationFrame(tick);
+      return;
+    }
     if (documentRef.visibilityState !== 'hidden') {
-      const intent = readIntent(pad, settings);
+      const intent = readIntent(
+        profile ? applyProfile(pad, profile) : pad,
+        settings,
+      );
       handleButtons(pad, now, intent.pressed);
       const guideOpen = !guide.hidden;
       const target = guideOpen
@@ -838,6 +1064,11 @@ export function createGamepadControls({
     setTalk(false);
     endGesture();
     setGuideOpen(false);
+    if (setup) {
+      setup = null;
+      setupPanel.hidden = true;
+    }
+    profile = null;
     reticle.classList.remove('is-active');
     showToast(t('{name} disconnected', { name }), 2400);
     const next = pads()[0];
@@ -862,6 +1093,8 @@ export function createGamepadControls({
         settings: { ...settings },
         motion: { ...motion },
         guideOpen: !guide.hidden,
+        profile,
+        settingUp: Boolean(setup),
       };
     },
     destroy() {

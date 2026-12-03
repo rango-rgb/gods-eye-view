@@ -99,6 +99,23 @@ const LABELS = Object.freeze({
     stickRight: 'R-stick press',
     home: 'Home',
   }),
+  // A controller whose maker the browser cannot tell (often a third-party
+  // Switch-style pad, or a Sony pad in raw mode): both names, by position.
+  mixed: Object.freeze({
+    faceBottom: 'B / ✕',
+    faceRight: 'A / ○',
+    faceLeft: 'Y / □',
+    faceTop: 'X / △',
+    bumperLeft: 'L / L1',
+    bumperRight: 'R / R1',
+    triggerLeft: 'ZL / L2',
+    triggerRight: 'ZR / R2',
+    select: '− / Share',
+    start: '+ / Options',
+    stickLeft: 'L-stick press',
+    stickRight: 'R-stick press',
+    home: 'HOME / PS',
+  }),
 });
 
 /** USB vendor ids, lower-case hex, as browsers write them into `Gamepad.id`. */
@@ -123,14 +140,18 @@ export function identifyController(id = '', mapping = 'standard') {
   const lower = text.toLowerCase();
   const vendor =
     lower.match(/vendor:\s*([0-9a-f]{4})/)?.[1] ??
-    lower.match(/^([0-9a-f]{4})-[0-9a-f]{4}-/)?.[1] ??
+    // Firefox drops leading zeros: "57e-2009-Pro Controller".
+    lower.match(/^([0-9a-f]{3,4})-[0-9a-f]{3,4}-/)?.[1]?.padStart(4, '0') ??
     null;
   let family = (vendor && VENDORS[vendor]) || null;
   if (!family) {
     if (/joy-?con|pro controller|nintendo|switch/.test(lower))
       family = 'nintendo';
     else if (/xbox|xinput/.test(lower)) family = 'xbox';
-    else if (/dualsense|dualshock|playstation|wireless controller/.test(lower))
+    // Not "Wireless Controller": that is the DualShock 4's name, but many
+    // third-party pads report it too, so without Sony's vendor id it says
+    // nothing about the layout.
+    else if (/dualsense|dualshock|playstation/.test(lower))
       family = 'playstation';
     else family = 'generic';
   }
@@ -141,14 +162,17 @@ export function identifyController(id = '', mapping = 'standard') {
   const name =
     text
       .replace(/\s*\((?:STANDARD GAMEPAD\s*)?Vendor:.*\)\s*$/i, '')
-      .replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '')
+      .replace(/^[0-9a-f]{3,4}-[0-9a-f]{3,4}-/i, '')
       .trim() || 'Controller';
   return {
     family,
     name,
     standard: mapping === 'standard',
     singleJoyCon,
-    labels: LABELS[family],
+    labels:
+      family === 'generic' && mapping !== 'standard'
+        ? LABELS.mixed
+        : LABELS[family],
   };
 }
 

@@ -165,6 +165,31 @@
   font: 500 0.72rem var(--font-mono);
 }
 
+/* Setup for a controller the browser does not map. */
+.gamepad-setup {
+  cursor: default;
+}
+.gamepad-setup__prompt {
+  margin: 18px 0 10px;
+  color: var(--text-primary);
+  font: 600 1.15rem/1.4 var(--font-sans);
+  text-align: center;
+}
+.gamepad-setup__hint {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font: 400 0.78rem/1.5 var(--font-sans);
+  text-align: center;
+}
+.gamepad-setup__live {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+  color: var(--text-dim);
+  font: 400 0.66rem/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gamepad-reticle,
   .gamepad-toast {
