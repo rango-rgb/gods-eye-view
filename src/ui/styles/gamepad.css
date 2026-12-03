@@ -199,3 +199,19 @@
     animation: none;
   }
 }
+.gamepad-setup__direct-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-border);
+}
+.gamepad-setup__direct-inner .gamepad-setup__hint {
+  margin: 0;
+  text-align: left;
+}
+.gamepad-setup__direct-inner button {
+  flex: none;
+}

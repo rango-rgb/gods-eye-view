@@ -28,7 +28,10 @@ import {
   releaseContinuousRender,
 } from '../../renderGovernor.js';
 import { browserStorage } from '../../browserStorage.js';
+import { h, render } from 'vue';
 import { t } from '../../i18n/index.js';
+import UiButton from '../kit/UiButton.vue';
+import { DIRECT_PAD_INDEX, createSwitchHid } from './switchHid.js';
 import {
   BUTTON,
   DEFAULT_SPEED_LEVEL,
@@ -211,6 +214,11 @@ export function createGamepadControls({
   setupPanel.setAttribute('aria-live', 'polite');
   setupPanel.setAttribute('aria-label', t('Controller setup'));
   setupPanel.setAttribute('data-owns-escape', '');
+  const setupBody = documentRef.createElement('div');
+  // Kept across redraws of the body, so a click on its button is not lost.
+  const directRow = documentRef.createElement('div');
+  directRow.className = 'gamepad-setup__direct';
+  setupPanel.append(setupBody, directRow);
   root.append(reticle, toast, guide, setupPanel);
   guide.addEventListener('click', () => setGuideOpen(false));
   const onGuideKey = (event) => {
@@ -315,6 +323,8 @@ export function createGamepadControls({
 
   // ── Controller discovery ───────────────────────────────────────────
   function pads() {
+    const directPad = direct.pad();
+    if (directPad) return [directPad];
     try {
       return Array.from(nav.getGamepads() ?? []).filter(Boolean);
     } catch {
@@ -344,7 +354,18 @@ export function createGamepadControls({
       return;
     }
     if (!announce) return;
-    if (controller.singleJoyCon) {
+    if (pad.index === DIRECT_PAD_INDEX) {
+      showToast(
+        t(
+          '{name} connected directly. Sticks ready. Press {start} for the controls.',
+          {
+            name: controller.name,
+            start: controller.labels.start,
+          },
+        ),
+        4800,
+      );
+    } else if (controller.singleJoyCon) {
       showToast(
         t(
           'One Joy-Con found. Pair both Joy-Cons (or use a Pro Controller) for full controls.',
@@ -382,8 +403,79 @@ export function createGamepadControls({
     );
     if (same) return same;
     // A new controller, or the one we had went away: take the first one.
-    adopt(list[0], { announce: padIndex === null });
+    adopt(list[0], {
+      announce: padIndex === null || list[0].index === DIRECT_PAD_INDEX,
+    });
     return list[0];
+  }
+
+  // ── Direct connection (WebHID) for Switch-style pads ──────────────
+  // Over Bluetooth, many Switch-style pads send their sticks only once a
+  // Switch asks for full reports. The browser never asks; this does.
+  const direct = createSwitchHid({
+    navigatorRef: nav,
+    windowRef,
+    onChange: onDirectChange,
+  });
+
+  function onDirectChange() {
+    if (destroyed) return;
+    renderDirectRow();
+    // The loop stops with no controller; a direct one starting (or coming
+    // back after going quiet) restarts it.
+    if (direct.status() === 'live') start();
+  }
+
+  function directMessage() {
+    if (!direct.supported)
+      return t(
+        'Sticks not moving? Open this page in Chrome or Edge to connect the controller directly.',
+      );
+    switch (direct.status()) {
+      case 'choosing':
+        return t('Pick your controller in the list the browser shows.');
+      case 'connecting':
+        return t('Connecting to {name}…', {
+          name: direct.deviceName() || t('Controller'),
+        });
+      case 'live':
+        return t('Connected directly.');
+      case 'silent':
+        return t(
+          'Connected, but it did not switch on its sticks ({detail}). Last report: {report}. Turn the controller off and on, then try again.',
+          { detail: direct.detail(), report: direct.lastReport() || '—' },
+        );
+      case 'failed':
+        return t('Could not connect: {detail}', { detail: direct.detail() });
+      default:
+        return t(
+          'Sticks not moving? Many Switch-style controllers send them only after a direct connection.',
+        );
+    }
+  }
+
+  function renderDirectRow() {
+    const busy = ['choosing', 'connecting'].includes(direct.status());
+    render(
+      h('div', { class: 'gamepad-setup__direct-inner' }, [
+        h('p', { class: 'gamepad-setup__hint' }, directMessage()),
+        direct.supported && direct.status() !== 'live'
+          ? h(
+              UiButton,
+              {
+                variant: 'primary',
+                disabled: busy,
+                'data-gamepad-direct': '',
+                onClick: () => {
+                  void direct.connect();
+                },
+              },
+              () => t('Connect controller directly'),
+            )
+          : null,
+      ]),
+      directRow,
+    );
   }
 
   // ── Setup for controllers the browser does not map ────────────────
@@ -424,6 +516,7 @@ export function createGamepadControls({
       session: createSetupSession(base, performance.now()),
     };
     setupPanel.hidden = false;
+    renderDirectRow();
     renderSetup({ phase: 'settle', index: 0, total: 0, skipInMs: 0 }, pad);
   }
 
@@ -456,7 +549,7 @@ export function createGamepadControls({
   }
 
   function renderSetup(state, raw) {
-    setupPanel.replaceChildren();
+    setupBody.replaceChildren();
     const header = documentRef.createElement('header');
     const title = documentRef.createElement('h2');
     title.textContent = t('Set up {name}', {
@@ -491,7 +584,7 @@ export function createGamepadControls({
     const live = documentRef.createElement('p');
     live.className = 'gamepad-setup__live';
     live.textContent = `${raw?.id ?? ''} — ${describeRaw(raw)}`;
-    setupPanel.append(header, prompt, hint, live);
+    setupBody.append(header, prompt, hint, live);
   }
 
   let lastSetupRender = '';
@@ -1085,6 +1178,8 @@ export function createGamepadControls({
     adopt(initial, { announce: false });
     start();
   }
+  // A controller connected directly on an earlier visit comes back unasked.
+  void direct.reconnect();
 
   return {
     readState() {
@@ -1108,6 +1203,8 @@ export function createGamepadControls({
       windowRef.removeEventListener('gamepadconnected', onConnected);
       windowRef.removeEventListener('gamepaddisconnected', onDisconnected);
       windowRef.removeEventListener('blur', onBlur);
+      direct.destroy();
+      render(null, directRow);
       documentRef.removeEventListener('keydown', onGuideKey, true);
       root.remove();
     },
